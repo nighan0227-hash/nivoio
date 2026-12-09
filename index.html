@@ -41,8 +41,8 @@ button{font:inherit;cursor:pointer}
 .msg{font-size:12px;color:var(--gray);margin-top:6px;min-height:14px}
 #fab{position:fixed;right:18px;bottom:18px;width:56px;height:56px;border-radius:28px;border:none;background:var(--accent);color:#fff;font-size:30px;box-shadow:0 4px 12px rgba(0,0,0,.2);line-height:1}
 #fab.exit{background:#555}
-#loginDlg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:20px}
-#loginDlg[hidden]{display:none}
+#loginDlg,#tokDlg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:20px}
+#loginDlg[hidden],#tokDlg[hidden]{display:none}
 .lbox{background:#fff;border-radius:12px;padding:18px;width:100%;max-width:320px}
 .lbox input{width:100%;font-size:18px;padding:10px;border:1px solid var(--line);border-radius:8px;margin-top:8px}
 .lbox .btns{margin-top:12px}
@@ -90,6 +90,19 @@ button{font:inherit;cursor:pointer}
   </div>
 </div>
 
+<div id="tokDlg" hidden>
+  <div class="lbox" id="tbox">
+    <div style="font-size:16px;font-weight:600">貼上 GitHub token</div>
+    <div class="msg" style="margin-top:4px">只需在這台裝置貼一次，之後會自動記住</div>
+    <input id="tokIn" type="password" placeholder="github_pat_..." autocomplete="off" autocapitalize="none" spellcheck="false">
+    <div class="msg" id="tokMsg"></div>
+    <div class="btns">
+      <button id="tokCancel" style="background:#f3f3f1">取消</button>
+      <button id="tokOk" style="background:var(--accent);color:#fff">儲存</button>
+    </div>
+  </div>
+</div>
+
 <button id="fab" title="編輯模式">+</button>
 
 <script>
@@ -97,10 +110,11 @@ button{font:inherit;cursor:pointer}
 const OWNER = "nighan0227-hash";
 const REPO = "nivoio";
 const DATA_PATH = "data.json";
-const GH_TOKEN = "PASTE_YOUR_TOKEN_HERE";   // 自己填入，只授權 nivoio 的 Contents 讀寫
 const PASSWORD = "0";
 const MAX_PER_LIST = 30;
 const EDIT_KEY = "nivoio_edit_unlocked";
+const TOKEN_KEY = "nivoio_token";          // token 存在這台裝置的瀏覽器，不放在程式碼裡
+const DATA_URL = "data.json";              // 瀏覽用：直接讀網站上的檔案，不需要 token
 const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${DATA_PATH}`;
 
 const POS_MAP = {noun:"名詞", verb:"動詞", adjective:"形容詞", adverb:"副詞",
@@ -122,7 +136,12 @@ function setStatus(t){ $("status").textContent = t || ""; }
 function el(tag, cls, text){ const e = document.createElement(tag); if(cls) e.className = cls; if(text!=null) e.textContent = text; return e; }
 
 /* ===== GitHub 讀寫 ===== */
-function ghHeaders(){ return {Authorization: "token " + GH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json"}; }
+function getToken(){ return localStorage.getItem(TOKEN_KEY) || ""; }
+function ghHeaders(){
+  const t = getToken();
+  if (!t) throw new Error("尚未設定 token，請進入編輯模式貼上");
+  return {Authorization: "token " + t, Accept: "application/vnd.github+json", "Content-Type": "application/json"};
+}
 
 async function readRemote(){
   const r = await fetch(API + "?t=" + Date.now(), {headers: ghHeaders(), cache: "no-store"});
@@ -162,11 +181,12 @@ async function mutate(fn){
 }
 
 async function loadAll(){
-  if (GH_TOKEN.startsWith("PASTE")){ setStatus("尚未設定 token"); return; }
   setStatus("讀取中…");
   try{
-    const r = await readRemote();
-    data = r.data; sha = r.sha;
+    const r = await fetch(DATA_URL + "?t=" + Date.now(), {cache: "no-store"});
+    if (r.status === 404){ data = {lists: []}; }
+    else if (!r.ok){ throw new Error("讀取失敗（" + r.status + "）"); }
+    else { data = await r.json(); }
     if (curList >= data.lists.length) curList = Math.max(0, data.lists.length - 1);
     setStatus("");
     render();
@@ -376,9 +396,35 @@ function openLogin(){
   setTimeout(() => $("pwIn").focus(), 50);
 }
 function closeLogin(){ $("loginDlg").hidden = true; }
+function openTokenDlg(){
+  $("tokDlg").hidden = false;
+  $("tokIn").value = ""; $("tokMsg").textContent = "";
+  setTimeout(() => $("tokIn").focus(), 50);
+}
+function closeTokenDlg(){ $("tokDlg").hidden = true; }
+async function saveToken(){
+  const t = $("tokIn").value.trim();
+  if (!t){ $("tokMsg").textContent = "請貼上 token"; return; }
+  const old = localStorage.getItem(TOKEN_KEY);
+  localStorage.setItem(TOKEN_KEY, t);
+  $("tokMsg").textContent = "檢查中…";
+  try{
+    await readRemote();                       // 驗證 token 是否有效
+    closeTokenDlg();
+    enterEdit();
+    $("wordIn").focus();
+    loadAll();
+  }catch(e){
+    if (old) localStorage.setItem(TOKEN_KEY, old); else localStorage.removeItem(TOKEN_KEY);
+    $("tokMsg").textContent = "token 無效或權限不足（" + e.message + "）";
+  }
+}
+
 function tryLogin(){
   if ($("pwIn").value === PASSWORD){
-    closeLogin(); enterEdit(); $("wordIn").focus();
+    closeLogin();
+    if (getToken()){ enterEdit(); $("wordIn").focus(); }
+    else openTokenDlg();
   } else {
     $("pwMsg").textContent = "密碼錯誤";
     $("lbox").classList.remove("shake"); void $("lbox").offsetWidth; $("lbox").classList.add("shake");
@@ -400,6 +446,9 @@ $("saveBtn").onclick = onSave;
 $("delBtn").onclick = onDelete;
 $("cancelBtn").onclick = () => { exitEditingPanelOnly(); };
 $("reloadBtn").onclick = loadAll;
+$("tokOk").onclick = saveToken;
+$("tokCancel").onclick = closeTokenDlg;
+$("tokIn").addEventListener("keydown", e => { if (e.key === "Enter") saveToken(); });
 
 /* ===== 啟動 ===== */
 if (localStorage.getItem(EDIT_KEY) === "1") enterEdit();

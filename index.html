@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>單字庫</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--text:#222;--gray:#8a8a8a;--line:#e3e3df;--accent:#2d6cdf;--danger:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text);padding:12px 12px 130px}
+header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+h1{font-size:20px;margin:0;flex:1}
+button{font:inherit;cursor:pointer}
+.ghost{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:5px 10px;font-size:13px}
+#status{font-size:12px;color:var(--gray);min-height:16px;margin:0 0 6px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:4px}
+.tab{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:6px 12px;white-space:nowrap;font-size:14px}
+.tab.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.count{font-size:12px;color:var(--gray);margin:4px 2px 8px}
+.list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:flex;align-items:baseline;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);font-size:16px}
+.row:last-child{border-bottom:none}
+.row.sel{background:#eef3fd}
+.en{font-weight:600;word-break:break-word;flex-shrink:0;max-width:45%}
+.zh{flex:1;min-width:0;word-break:break-word}
+.pos{font-size:12px;color:var(--gray);white-space:nowrap}
+.empty{padding:20px;text-align:center;color:var(--gray);font-size:14px}
+#editPanel{position:fixed;left:0;right:0;bottom:70px;margin:0 auto;max-width:640px;background:var(--card);border-top:1px solid var(--line);padding:10px 12px;box-shadow:0 -4px 12px rgba(0,0,0,.06)}
+#editPanel input{width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:8px}
+.pv{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}
+.pv input{flex:1;padding:6px 8px}
+.posBox{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:14px;padding:4px 10px;font-size:13px}
+.chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btns{display:flex;gap:8px;margin-top:8px}
+.btns button{flex:1;padding:9px;border-radius:8px;border:none;font-size:15px}
+#saveBtn{background:var(--accent);color:#fff}
+#delBtn{background:#f3f3f1;color:var(--danger)}
+#cancelBtn{background:#f3f3f1;color:var(--text)}
+.msg{font-size:12px;color:var(--gray);margin-top:6px;min-height:14px}
+#fab{position:fixed;right:18px;bottom:18px;width:56px;height:56px;border-radius:28px;border:none;background:var(--accent);color:#fff;font-size:30px;box-shadow:0 4px 12px rgba(0,0,0,.2);line-height:1}
+#fab.exit{background:#555}
+#loginDlg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:20px}
+#loginDlg[hidden]{display:none}
+.lbox{background:#fff;border-radius:12px;padding:18px;width:100%;max-width:320px}
+.lbox input{width:100%;font-size:18px;padding:10px;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+.lbox .btns{margin-top:12px}
+.shake{animation:sh .3s}
+@keyframes sh{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>單字庫</h1>
+  <button class="ghost" id="reloadBtn">⟳</button>
+</header>
+<p id="status"></p>
+
+<div class="tabs" id="tabs"></div>
+<div class="count" id="count"></div>
+<div class="list" id="list"></div>
+
+<section id="editPanel" hidden>
+  <input id="wordIn" placeholder="輸入英文單字或片語" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <div class="pv" id="pvRow" hidden>
+    <span id="pvEn" style="font-weight:600"></span>
+    <input id="zhIn" placeholder="中文">
+  </div>
+  <div class="posBox" id="posBox" hidden></div>
+  <div class="msg" id="pvMsg"></div>
+  <div class="btns">
+    <button id="delBtn" hidden>刪除</button>
+    <button id="cancelBtn" hidden>取消</button>
+    <button id="saveBtn" disabled>收錄</button>
+  </div>
+</section>
+
+<div id="loginDlg" hidden>
+  <div class="lbox" id="lbox">
+    <div style="font-size:16px;font-weight:600">編輯模式</div>
+    <input id="pwIn" type="password" placeholder="請輸入 4 位數密碼" inputmode="numeric" autocomplete="off">
+    <div class="msg" id="pwMsg"></div>
+    <div class="btns">
+      <button id="pwCancel" style="background:#f3f3f1">取消</button>
+      <button id="pwOk" style="background:var(--accent);color:#fff">✓</button>
+    </div>
+  </div>
+</div>
+
+<button id="fab" title="編輯模式">+</button>
+
+<script>
+/* ===== 設定 ===== */
+const OWNER = "nighan0227-hash";
+const REPO = "nivoio";
+const DATA_PATH = "data.json";
+const GH_TOKEN = "PASTE_YOUR_TOKEN_HERE";   // 自己填入，只授權 nivoio 的 Contents 讀寫
+const PASSWORD = "0";
+const MAX_PER_LIST = 30;
+const EDIT_KEY = "nivoio_edit_unlocked";
+const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${DATA_PATH}`;
+
+const POS_MAP = {noun:"名詞", verb:"動詞", adjective:"形容詞", adverb:"副詞",
+  preposition:"介系詞", conjunction:"連接詞", pronoun:"代名詞", interjection:"感嘆詞"};
+const POS_OPTIONS = ["名詞","動詞","形容詞","副詞","介系詞","連接詞","代名詞","感嘆詞","片語","其他"];
+
+/* ===== 狀態 ===== */
+let data = {lists: []};          // lists: [ [ {en, zh, pos[]}, ... ], ... ]
+let sha = null;
+let curList = 0;
+let editMode = false;
+let editing = null;              // {li, wi} 正在修改的單字
+let preview = null;              // {en, zh, pos, uncertain, selPos}
+let transToken = 0;
+let timer = null;
+
+const $ = id => document.getElementById(id);
+function setStatus(t){ $("status").textContent = t || ""; }
+function el(tag, cls, text){ const e = document.createElement(tag); if(cls) e.className = cls; if(text!=null) e.textContent = text; return e; }
+
+/* ===== GitHub 讀寫 ===== */
+function ghHeaders(){ return {Authorization: "token " + GH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json"}; }
+
+async function readRemote(){
+  const r = await fetch(API + "?t=" + Date.now(), {headers: ghHeaders(), cache: "no-store"});
+  if (r.status === 404) return {data: {lists: []}, sha: null};
+  if (!r.ok) throw new Error("讀取失敗（" + r.status + "）");
+  const j = await r.json();
+  const text = decodeURIComponent(escape(atob(j.content.replace(/\n/g, ""))));
+  return {data: JSON.parse(text), sha: j.sha};
+}
+
+async function writeRemote(d, s){
+  const body = {message: "update vocab", content: btoa(unescape(encodeURIComponent(JSON.stringify(d, null, 2)))), branch: "main"};
+  if (s) body.sha = s;
+  const r = await fetch(API, {method: "PUT", headers: ghHeaders(), body: JSON.stringify(body)});
+  if (!r.ok) throw new Error(r.status === 409 ? "資料衝突，請再試一次" : "儲存失敗（" + r.status + "）");
+  const j = await r.json();
+  return j.content.sha;
+}
+
+// 每次修改都先讀最新資料再寫入，避免覆蓋
+async function mutate(fn){
+  setStatus("儲存中…");
+  for (let attempt = 0; attempt < 2; attempt++){
+    try{
+      const cur = await readRemote();
+      const err = fn(cur.data);
+      if (err){ setStatus(err); return false; }
+      const newSha = await writeRemote(cur.data, cur.sha);
+      data = cur.data; sha = newSha;
+      setStatus("已儲存（約 1 分鐘後網站更新）");
+      render();
+      return true;
+    }catch(e){
+      if (attempt === 1){ setStatus(e.message); return false; }
+    }
+  }
+}
+
+async function loadAll(){
+  if (GH_TOKEN.startsWith("PASTE")){ setStatus("尚未設定 token"); return; }
+  setStatus("讀取中…");
+  try{
+    const r = await readRemote();
+    data = r.data; sha = r.sha;
+    if (curList >= data.lists.length) curList = Math.max(0, data.lists.length - 1);
+    setStatus("");
+    render();
+  }catch(e){ setStatus(e.message); }
+}
+
+/* ===== 翻譯（Google 翻譯，無音檔）===== */
+async function translate(word){
+  const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&dt=bd&q=" + encodeURIComponent(word);
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("翻譯失敗（" + r.status + "）");
+  const d = await r.json();
+  const zh = (d[0] || []).map(s => (s && s[0]) || "").join("").trim();
+  const pos = [];
+  if (Array.isArray(d[1])){
+    for (const e of d[1]){
+      if (Array.isArray(e) && typeof e[0] === "string"){
+        const p = POS_MAP[e[0].toLowerCase()];
+        if (p && !pos.includes(p)) pos.push(p);
+      }
+    }
+  }
+  return {zh, pos};
+}
+
+function allWords(){ const out = []; data.lists.forEach((L, li) => L.forEach((w, wi) => out.push({w, li, wi}))); return out; }
+
+/* ===== 渲染 ===== */
+function render(){
+  const tabs = $("tabs"); tabs.innerHTML = "";
+  data.lists.forEach((L, i) => {
+    const b = el("button", "tab" + (i === curList ? " on" : ""), "清單 " + (i + 1));
+    b.onclick = () => { curList = i; render(); };
+    tabs.appendChild(b);
+  });
+  const list = $("list"); list.innerHTML = "";
+  if (!data.lists.length){
+    $("count").textContent = "";
+    list.appendChild(el("div", "empty", "還沒有單字，按右下角 + 開始新增"));
+    return;
+  }
+  const L = data.lists[curList] || [];
+  $("count").textContent = "清單 " + (curList + 1) + "　" + L.length + " / " + MAX_PER_LIST;
+  if (!L.length) list.appendChild(el("div", "empty", "這個清單還沒有單字"));
+  L.forEach((w, wi) => {
+    const row = el("div", "row" + (editing && editing.li === curList && editing.wi === wi ? " sel" : ""));
+    row.appendChild(el("span", "en", w.en));
+    row.appendChild(el("span", "zh", w.zh));
+    if (w.pos && w.pos.length) row.appendChild(el("span", "pos", w.pos.join("／")));
+    if (editMode) row.onclick = () => startEdit(curList, wi);
+    list.appendChild(row);
+  });
+}
+
+/* ===== 編輯模式 ===== */
+function enterEdit(){
+  editMode = true;
+  localStorage.setItem(EDIT_KEY, "1");
+  $("editPanel").hidden = false;
+  $("fab").textContent = "✕";
+  $("fab").classList.add("exit");
+  render();
+}
+function exitEdit(){
+  editMode = false;
+  localStorage.removeItem(EDIT_KEY);
+  $("editPanel").hidden = true;
+  $("fab").textContent = "+";
+  $("fab").classList.remove("exit");
+  clearPanel();
+  render();
+}
+function clearPanel(){
+  editing = null; preview = null;
+  $("wordIn").value = ""; $("zhIn").value = ""; $("pvEn").textContent = "";
+  $("pvRow").hidden = true; $("posBox").hidden = true; $("posBox").innerHTML = "";
+  $("pvMsg").textContent = ""; $("saveBtn").textContent = "收錄"; $("saveBtn").disabled = true;
+  $("delBtn").hidden = true; $("cancelBtn").hidden = true;
+}
+
+function startEdit(li, wi){
+  const w = data.lists[li][wi];
+  clearPanel();
+  editing = {li, wi};
+  $("wordIn").value = w.en;
+  preview = {en: w.en, zh: w.zh, pos: w.pos || [], uncertain: false, selPos: (w.pos || []).slice()};
+  showPreview();
+  $("saveBtn").textContent = "更新"; $("saveBtn").disabled = false;
+  $("delBtn").hidden = false; $("cancelBtn").hidden = false;
+  render();
+}
+
+function showPreview(){
+  if (!preview) return;
+  $("pvRow").hidden = false;
+  $("pvEn").textContent = preview.en;
+  $("zhIn").value = preview.zh || "";
+  const box = $("posBox");
+  if (preview.uncertain){
+    box.hidden = false; box.innerHTML = "";
+    POS_OPTIONS.forEach(p => {
+      const c = el("button", "chip" + (preview.selPos.includes(p) ? " on" : ""), p);
+      c.onclick = () => {
+        const i = preview.selPos.indexOf(p);
+        if (i >= 0) preview.selPos.splice(i, 1); else preview.selPos.push(p);
+        showPreview();
+      };
+      box.appendChild(c);
+    });
+    $("pvMsg").textContent = "系統無法確定詞性，請點選";
+  } else {
+    box.hidden = true; box.innerHTML = "";
+    $("pvMsg").textContent = preview.pos.length ? "詞性：" + preview.pos.join("／") : "";
+  }
+  $("saveBtn").disabled = !!editing ? false : true;
+  if (!editing) $("saveBtn").disabled = !(preview.en && (preview.zh || $("zhIn").value.trim()) && (!preview.uncertain || preview.selPos.length));
+}
+
+function onWordInput(){
+  clearTimeout(timer);
+  const word = $("wordIn").value.trim();
+  if (!word){ if (!editing) clearPanel(); return; }
+  if (editing) return;     // 修改模式不自動換詞
+  timer = setTimeout(() => runTranslate(word), 400);
+}
+
+async function runTranslate(word){
+  const my = ++transToken;
+  $("pvMsg").textContent = "翻譯中…";
+  try{
+    const {zh, pos} = await translate(word);
+    if (my !== transToken) return;
+    preview = {en: word, zh, pos, uncertain: pos.length === 0, selPos: []};
+    showPreview();
+    if (!preview.uncertain) $("pvMsg").textContent = "詞性：" + pos.join("／");
+  }catch(e){
+    if (my !== transToken) return;
+    preview = {en: word, zh: "", pos: [], uncertain: true, selPos: []};
+    showPreview();
+    $("pvMsg").textContent = "翻譯失敗，請手動輸入中文與詞性（" + e.message + "）";
+  }
+  $("saveBtn").disabled = !(preview.zh || $("zhIn").value.trim());
+}
+
+async function onSave(){
+  if (!preview) return;
+  const en = $("wordIn").value.trim();
+  const zh = $("zhIn").value.trim();
+  if (!en || !zh){ $("pvMsg").textContent = "請輸入英文與中文"; return; }
+  let pos = preview.uncertain ? preview.selPos.slice() : preview.pos.slice();
+  if (preview.uncertain && !pos.length){ $("pvMsg").textContent = "請選擇詞性"; return; }
+  const card = {en, zh, pos};
+
+  if (editing){
+    const {li, wi} = editing;
+    const ok = await mutate(d => {
+      const dup = findDup(d, en, li, wi);
+      if (dup) return "這個單字已在清單 " + (dup.li + 1) + " 中";
+      d.lists[li][wi] = card;
+      return null;
+    });
+    if (ok) exitEditingPanelOnly();
+    return;
+  }
+
+  const ok = await mutate(d => {
+    const dup = findDup(d, en, -1, -1);
+    if (dup) return "這個單字已在清單 " + (dup.li + 1) + " 中";
+    if (!d.lists.length) d.lists.push([]);
+    let last = d.lists[d.lists.length - 1];
+    if (last.length >= MAX_PER_LIST){ d.lists.push([]); last = d.lists[d.lists.length - 1]; }
+    last.push(card);
+    return null;
+  });
+  if (ok){
+    curList = data.lists.length - 1;
+    clearPanel();
+    $("wordIn").focus();
+    render();
+  }
+}
+
+function findDup(d, en, skipLi, skipWi){
+  const key = en.toLowerCase();
+  for (let li = 0; li < d.lists.length; li++){
+    for (let wi = 0; wi < d.lists[li].length; wi++){
+      if (li === skipLi && wi === skipWi) continue;
+      if (d.lists[li][wi].en.toLowerCase() === key) return {li};
+    }
+  }
+  return null;
+}
+
+function exitEditingPanelOnly(){ clearPanel(); render(); }
+
+async function onDelete(){
+  if (!editing) return;
+  const {li, wi} = editing;
+  const ok = await mutate(d => { d.lists[li].splice(wi, 1); return null; });
+  if (ok) exitEditingPanelOnly();
+}
+
+/* ===== 密碼 ===== */
+function openLogin(){
+  $("loginDlg").hidden = false;
+  $("pwIn").value = ""; $("pwMsg").textContent = "";
+  setTimeout(() => $("pwIn").focus(), 50);
+}
+function closeLogin(){ $("loginDlg").hidden = true; }
+function tryLogin(){
+  if ($("pwIn").value === PASSWORD){
+    closeLogin(); enterEdit(); $("wordIn").focus();
+  } else {
+    $("pwMsg").textContent = "密碼錯誤";
+    $("lbox").classList.remove("shake"); void $("lbox").offsetWidth; $("lbox").classList.add("shake");
+    $("pwIn").value = "";
+  }
+}
+
+/* ===== 事件 ===== */
+$("fab").onclick = () => { if (editMode) exitEdit(); else openLogin(); };
+$("pwOk").onclick = tryLogin;
+$("pwCancel").onclick = closeLogin;
+$("pwIn").addEventListener("keydown", e => { if (e.key === "Enter") tryLogin(); });
+$("wordIn").addEventListener("input", onWordInput);
+$("wordIn").addEventListener("keydown", e => {
+  if (e.key === "Enter"){ const w = $("wordIn").value.trim(); if (w){ clearTimeout(timer); runTranslate(w); } }
+});
+$("zhIn").addEventListener("input", () => { if (preview){ preview.zh = $("zhIn").value; } $("saveBtn").disabled = !($("zhIn").value.trim() && (!preview || !preview.uncertain || preview.selPos.length)); });
+$("saveBtn").onclick = onSave;
+$("delBtn").onclick = onDelete;
+$("cancelBtn").onclick = () => { exitEditingPanelOnly(); };
+$("reloadBtn").onclick = loadAll;
+
+/* ===== 啟動 ===== */
+if (localStorage.getItem(EDIT_KEY) === "1") enterEdit();
+loadAll();
+</script>
+</body>
+</html>

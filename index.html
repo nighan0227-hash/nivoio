@@ -39,6 +39,7 @@ button{font:inherit;cursor:pointer}
 .btns{display:flex;gap:8px;margin-top:8px}
 .btns button{flex:1;padding:9px;border-radius:8px;border:none;font-size:15px}
 #saveBtn{background:var(--accent);color:#fff}
+#saveBtn:disabled{opacity:.45}
 #delBtn{background:#f3f3f1;color:var(--danger)}
 #cancelBtn{background:#f3f3f1;color:var(--text)}
 .msg{font-size:12px;color:var(--gray);margin-top:6px;min-height:14px}
@@ -123,8 +124,11 @@ const TOKEN_KEY = "nivoio_token";          // token 存在這台裝置的瀏覽�
 const DATA_URL = "data.json";              // 瀏覽用：直接讀網站上的檔案，不需要 token
 const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${DATA_PATH}`;
 
+// Google 會依瀏覽器語言回傳詞性名稱，已用 hl=en 要求英文；中文名稱也一併對應以防萬一
 const POS_MAP = {noun:"名詞", verb:"動詞", adjective:"形容詞", adverb:"副詞",
-  preposition:"介系詞", conjunction:"連接詞", pronoun:"代名詞", interjection:"感嘆詞"};
+  preposition:"介系詞", conjunction:"連接詞", pronoun:"代名詞", interjection:"感嘆詞",
+  "名詞":"名詞", "動詞":"動詞", "形容詞":"形容詞", "副詞":"副詞", "介系詞":"介系詞", "介詞":"介系詞",
+  "連接詞":"連接詞", "連詞":"連接詞", "代名詞":"代名詞", "代詞":"代名詞", "感嘆詞":"感嘆詞", "感歎詞":"感嘆詞", "嘆詞":"感嘆詞"};
 const POS_OPTIONS = ["名詞","動詞","形容詞","副詞","介系詞","連接詞","代名詞","感嘆詞","片語","其他"];
 
 /* ===== 狀態 ===== */
@@ -200,7 +204,8 @@ async function loadAll(){
 
 /* ===== 翻譯（Google 翻譯字典端點，無音檔）===== */
 // client=gtx 已不回傳字典（詞性）資料，改用 dict-chrome-ex。仍是非官方網址，可能被限流或失效。
-const CACHE_KEY = "nivoio_trans_cache";
+const CACHE_KEY = "nivoio_trans_cache_v2";   // v2：舊快取裡的詞性是空的，換新鍵捨棄
+try { localStorage.removeItem("nivoio_trans_cache"); } catch (e) {}
 const TIMEOUT_MS = 8000;
 let transCache = {};
 try { transCache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {}; } catch (e) { transCache = {}; }
@@ -211,7 +216,7 @@ function saveCache(){
 }
 
 async function fetchTranslate(word){
-  const url = "https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=en&tl=zh-TW&dt=t&dt=bd&q=" + encodeURIComponent(word);
+  const url = "https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=en&tl=zh-TW&hl=en&dt=t&dt=bd&q=" + encodeURIComponent(word);
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   let r;
@@ -378,11 +383,13 @@ async function runTranslate(word){
     const {zh, pos} = await translate(word);
     if (my !== transToken) return;
     let sel, msg;
-    if (pos.length){
+    if (isPhrase){
+      // 多字詞依你過去的習慣預選「片語」；Google 給的詞性以藍框提示
+      sel = ["片語"];
+      msg = pos.length ? "已預選「片語」（Google 判斷為：" + pos.join("／") + "），可點選修改" : "已預選「片語」，可點選修改";
+    } else if (pos.length){
       sel = [pos[0]];
       msg = pos.length > 1 ? "Google 列出：" + pos.join("／") + "。已預選第一個，請依你要的意思調整" : "已自動選詞性，可點選修改";
-    } else if (isPhrase){
-      sel = ["片語"]; msg = "已預選「片語」，可點選修改";
     } else {
       sel = []; msg = "查不到詞性，請點選";
     }

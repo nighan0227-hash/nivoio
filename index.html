@@ -28,6 +28,9 @@ button{font:inherit;cursor:pointer}
 .empty{padding:20px;text-align:center;color:var(--gray);font-size:14px}
 #editPanel{position:fixed;left:0;right:0;bottom:70px;margin:0 auto;max-width:640px;background:var(--card);border-top:1px solid var(--line);padding:10px 12px;box-shadow:0 -4px 12px rgba(0,0,0,.06)}
 #editPanel input{width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:8px}
+.qrow{display:flex;gap:8px}
+.qrow input{flex:1;min-width:0}
+.qrow .ghost{flex-shrink:0;padding:0 14px;font-size:15px}
 .pv{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}
 .pv input{flex:1;padding:6px 8px}
 .posBox{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
@@ -64,7 +67,10 @@ button{font:inherit;cursor:pointer}
 <div class="list" id="list"></div>
 
 <section id="editPanel" hidden>
-  <input id="wordIn" placeholder="輸入英文單字或片語" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <div class="qrow">
+    <input id="wordIn" placeholder="輸入英文單字或片語，按 Enter 查詢" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+    <button id="lookupBtn" class="ghost" type="button">查詢</button>
+  </div>
   <div class="pv" id="pvRow" hidden>
     <span id="pvEn" style="font-weight:600"></span>
     <input id="zhIn" placeholder="中文">
@@ -127,9 +133,8 @@ let sha = null;
 let curList = 0;
 let editMode = false;
 let editing = null;              // {li, wi} 正在修改的單字
-let preview = null;              // {en, zh, pos, uncertain, selPos}
+let preview = null;              // {en, zh, pos(自動判斷), selPos(已選)}
 let transToken = 0;
-let timer = null;
 
 const $ = id => document.getElementById(id);
 function setStatus(t){ $("status").textContent = t || ""; }
@@ -193,14 +198,48 @@ async function loadAll(){
   }catch(e){ setStatus(e.message); }
 }
 
-/* ===== 翻譯（Google 翻譯，無音檔）===== */
+/* ===== 翻譯（Google 翻譯字典端點，無音檔）===== */
+// client=gtx 已不回傳字典（詞性）資料，改用 dict-chrome-ex。仍是非官方網址，可能被限流或失效。
+const CACHE_KEY = "nivoio_trans_cache";
+const TIMEOUT_MS = 8000;
+let transCache = {};
+try { transCache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {}; } catch (e) { transCache = {}; }
+function saveCache(){
+  const keys = Object.keys(transCache);
+  if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(k => delete transCache[k]);
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(transCache)); } catch (e) {}
+}
+
+async function fetchTranslate(word){
+  const url = "https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=en&tl=zh-TW&dt=t&dt=bd&q=" + encodeURIComponent(word);
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  let r;
+  try{
+    r = await fetch(url, {signal: ctrl.signal});
+  }catch(e){
+    const err = new Error(e.name === "AbortError" ? "逾時沒有回應" : "連線失敗");
+    err.retry = true;
+    throw err;
+  }finally{ clearTimeout(t); }
+  if (r.status === 429){ throw new Error("Google 暫時限制查詢，請過幾分鐘再試"); }
+  if (!r.ok){ const err = new Error("翻譯失敗（" + r.status + "）"); err.retry = r.status >= 500; throw err; }
+  return r.json();
+}
+
 async function translate(word){
-  const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&dt=bd&q=" + encodeURIComponent(word);
-  const r = await fetch(url);
-  if (!r.ok) throw new Error("翻譯失敗（" + r.status + "）");
-  const d = await r.json();
+  const key = word.toLowerCase();
+  if (transCache[key]) return transCache[key];
+  let d;
+  try{
+    d = await fetchTranslate(word);
+  }catch(e){
+    if (!e.retry) throw e;
+    await new Promise(res => setTimeout(res, 1500));   // 只重試一次
+    d = await fetchTranslate(word);
+  }
   const zh = (d[0] || []).map(s => (s && s[0]) || "").join("").trim();
-  const pos = [];
+  const pos = [];       // 依 Google 排列順序（第一個通常最常見）
   if (Array.isArray(d[1])){
     for (const e of d[1]){
       if (Array.isArray(e) && typeof e[0] === "string"){
@@ -209,7 +248,9 @@ async function translate(word){
       }
     }
   }
-  return {zh, pos};
+  const out = {zh, pos};
+  if (zh){ transCache[key] = out; saveCache(); }
+  return out;
 }
 
 function allWords(){ const out = []; data.lists.forEach((L, li) => L.forEach((w, wi) => out.push({w, li, wi}))); return out; }
@@ -260,7 +301,7 @@ function exitEdit(){
   render();
 }
 function clearPanel(){
-  editing = null; preview = null;
+  editing = null; preview = null; transToken++; $("lookupBtn").disabled = false;
   $("wordIn").value = ""; $("zhIn").value = ""; $("pvEn").textContent = "";
   $("pvRow").hidden = true; $("posBox").hidden = true; $("posBox").innerHTML = "";
   $("pvMsg").textContent = ""; $("saveBtn").textContent = "收錄"; $("saveBtn").disabled = true;
@@ -272,63 +313,88 @@ function startEdit(li, wi){
   clearPanel();
   editing = {li, wi};
   $("wordIn").value = w.en;
-  preview = {en: w.en, zh: w.zh, pos: w.pos || [], uncertain: false, selPos: (w.pos || []).slice()};
-  showPreview();
-  $("saveBtn").textContent = "更新"; $("saveBtn").disabled = false;
+  preview = {en: w.en, zh: w.zh, pos: (w.pos || []).slice(), selPos: (w.pos || []).slice()};
+  showPreview("點選詞性可修改");
+  $("saveBtn").textContent = "更新";
   $("delBtn").hidden = false; $("cancelBtn").hidden = false;
+  updateSaveBtn();
   render();
 }
 
-function showPreview(){
+function updateSaveBtn(){
+  $("saveBtn").disabled = !(preview && $("wordIn").value.trim() && $("zhIn").value.trim() && preview.selPos.length);
+}
+
+// 詞性一律顯示成可點選的標籤；自動判斷的結果只是預選
+function showPreview(msg){
   if (!preview) return;
   $("pvRow").hidden = false;
   $("pvEn").textContent = preview.en;
   $("zhIn").value = preview.zh || "";
   const box = $("posBox");
-  if (preview.uncertain){
-    box.hidden = false; box.innerHTML = "";
-    POS_OPTIONS.forEach(p => {
-      const c = el("button", "chip" + (preview.selPos.includes(p) ? " on" : ""), p);
-      c.onclick = () => {
-        const i = preview.selPos.indexOf(p);
-        if (i >= 0) preview.selPos.splice(i, 1); else preview.selPos.push(p);
-        showPreview();
-      };
-      box.appendChild(c);
-    });
-    $("pvMsg").textContent = "系統無法確定詞性，請點選";
-  } else {
-    box.hidden = true; box.innerHTML = "";
-    $("pvMsg").textContent = preview.pos.length ? "詞性：" + preview.pos.join("／") : "";
-  }
-  $("saveBtn").disabled = !!editing ? false : true;
-  if (!editing) $("saveBtn").disabled = !(preview.en && (preview.zh || $("zhIn").value.trim()) && (!preview.uncertain || preview.selPos.length));
+  box.hidden = false; box.innerHTML = "";
+  const opts = POS_OPTIONS.slice();
+  preview.pos.forEach(p => { if (!opts.includes(p)) opts.push(p); });
+  opts.forEach(p => {
+    const c = el("button", "chip" + (preview.selPos.includes(p) ? " on" : ""), p);
+    if (preview.pos.includes(p) && !preview.selPos.includes(p)) c.style.borderColor = "var(--accent)";
+    c.onclick = () => {
+      const i = preview.selPos.indexOf(p);
+      if (i >= 0) preview.selPos.splice(i, 1); else preview.selPos.push(p);
+      showPreview();
+    };
+    box.appendChild(c);
+  });
+  if (msg != null) $("pvMsg").textContent = msg;
+  updateSaveBtn();
 }
 
 function onWordInput(){
-  clearTimeout(timer);
+  // 不再邊打邊查（避免送出大量請求被 Google 限流），按 Enter 或「查詢」才查
+  if (editing) return;
   const word = $("wordIn").value.trim();
-  if (!word){ if (!editing) clearPanel(); return; }
-  if (editing) return;     // 修改模式不自動換詞
-  timer = setTimeout(() => runTranslate(word), 400);
+  if (!word){ clearPanel(); return; }
+  if (preview && preview.en !== word){
+    transToken++;                       // 作廢進行中的查詢
+    preview = null;
+    $("pvRow").hidden = true; $("posBox").hidden = true; $("posBox").innerHTML = "";
+    $("pvMsg").textContent = "按 Enter 或「查詢」取得翻譯";
+    $("saveBtn").disabled = true;
+  }
+}
+
+function lookup(){
+  if (editing) return;
+  const word = $("wordIn").value.trim();
+  if (word) runTranslate(word);
 }
 
 async function runTranslate(word){
   const my = ++transToken;
   $("pvMsg").textContent = "翻譯中…";
+  $("lookupBtn").disabled = true;
+  const isPhrase = /\s/.test(word);
   try{
     const {zh, pos} = await translate(word);
     if (my !== transToken) return;
-    preview = {en: word, zh, pos, uncertain: pos.length === 0, selPos: []};
-    showPreview();
-    if (!preview.uncertain) $("pvMsg").textContent = "詞性：" + pos.join("／");
+    let sel, msg;
+    if (pos.length){
+      sel = [pos[0]];
+      msg = pos.length > 1 ? "Google 列出：" + pos.join("／") + "。已預選第一個，請依你要的意思調整" : "已自動選詞性，可點選修改";
+    } else if (isPhrase){
+      sel = ["片語"]; msg = "已預選「片語」，可點選修改";
+    } else {
+      sel = []; msg = "查不到詞性，請點選";
+    }
+    preview = {en: word, zh, pos, selPos: sel};
+    showPreview(msg);
   }catch(e){
     if (my !== transToken) return;
-    preview = {en: word, zh: "", pos: [], uncertain: true, selPos: []};
-    showPreview();
-    $("pvMsg").textContent = "翻譯失敗，請手動輸入中文與詞性（" + e.message + "）";
+    preview = {en: word, zh: "", pos: [], selPos: isPhrase ? ["片語"] : []};
+    showPreview("翻譯失敗：" + e.message + "。可手動輸入中文與詞性，或再按一次查詢");
+  }finally{
+    if (my === transToken) $("lookupBtn").disabled = false;
   }
-  $("saveBtn").disabled = !(preview.zh || $("zhIn").value.trim());
 }
 
 async function onSave(){
@@ -336,8 +402,8 @@ async function onSave(){
   const en = $("wordIn").value.trim();
   const zh = $("zhIn").value.trim();
   if (!en || !zh){ $("pvMsg").textContent = "請輸入英文與中文"; return; }
-  let pos = preview.uncertain ? preview.selPos.slice() : preview.pos.slice();
-  if (preview.uncertain && !pos.length){ $("pvMsg").textContent = "請選擇詞性"; return; }
+  const pos = preview.selPos.slice();
+  if (!pos.length){ $("pvMsg").textContent = "請選擇詞性"; return; }
   const card = {en, zh, pos};
 
   if (editing){
@@ -439,9 +505,10 @@ $("pwCancel").onclick = closeLogin;
 $("pwIn").addEventListener("keydown", e => { if (e.key === "Enter") tryLogin(); });
 $("wordIn").addEventListener("input", onWordInput);
 $("wordIn").addEventListener("keydown", e => {
-  if (e.key === "Enter"){ const w = $("wordIn").value.trim(); if (w){ clearTimeout(timer); runTranslate(w); } }
+  if (e.key === "Enter" && !e.isComposing){ e.preventDefault(); lookup(); }
 });
-$("zhIn").addEventListener("input", () => { if (preview){ preview.zh = $("zhIn").value; } $("saveBtn").disabled = !($("zhIn").value.trim() && (!preview || !preview.uncertain || preview.selPos.length)); });
+$("lookupBtn").onclick = lookup;
+$("zhIn").addEventListener("input", () => { if (preview){ preview.zh = $("zhIn").value; } updateSaveBtn(); });
 $("saveBtn").onclick = onSave;
 $("delBtn").onclick = onDelete;
 $("cancelBtn").onclick = () => { exitEditingPanelOnly(); };
